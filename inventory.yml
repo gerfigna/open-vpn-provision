@@ -1,5 +1,5 @@
 all:
   hosts:
     my_vps:
-      ansible_host: $SERVER_IP
+      ansible_host: "{{ lookup('env', 'SERVER_IP') }}"
       ansible_user: root
