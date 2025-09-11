@@ -1,22 +1,17 @@
 ---
-- name: Setup OpenVPN Server on Ubuntu 22.04 with complete routing configuration
+- name: Setup OpenVPN Server on Ubuntu 24.04 with complete routing configuration
   hosts: my_vps
   become: yes
   vars:
-    openvpn_user: "german"
+    openvpn_users:
+      - german
+      - ximo
+      - sara
     ca_common_name: "MyVPN CA"
     server_common_name: "server"
-    client_common_name: "{{ openvpn_user }}"
     vpn_server_ip: "{{ ansible_host }}"  # Use the IP from the inventory
 
   tasks:
-    - name: Create OpenVPN user
-      user:
-        name: "{{ openvpn_user }}"
-        shell: /bin/bash
-        create_home: yes
-        state: present
-
     - name: Ensure system is updated and install necessary packages
       apt:
         update_cache: yes
@@ -83,67 +78,43 @@
       environment:
         EASYRSA_BATCH: "1"
 
-    - name: Generate client key request
-      command: /etc/openvpn/easy-rsa/easyrsa gen-req {{ client_common_name }} nopass
+    - name: Generate client key request for each user
+      command: /etc/openvpn/easy-rsa/easyrsa gen-req {{ item }} nopass
       args:
         chdir: /etc/openvpn/easy-rsa
       environment:
         EASYRSA_BATCH: "1"
+      loop: "{{ openvpn_users }}"
 
-    - name: Sign client certificate
-      command: /etc/openvpn/easy-rsa/easyrsa sign-req client {{ client_common_name }}
+    - name: Sign client certificate for each user
+      command: /etc/openvpn/easy-rsa/easyrsa sign-req client {{ item }}
       args:
         chdir: /etc/openvpn/easy-rsa
       environment:
         EASYRSA_BATCH: "1"
+      loop: "{{ openvpn_users }}"
 
     - name: Create OpenVPN server configuration file
       template:
         src: server.conf.j2
         dest: /etc/openvpn/server.conf
 
-    - name: Copy CA certificate to home directory for client
-      copy:
-        src: /etc/openvpn/easy-rsa/pki/ca.crt
-        dest: "/home/{{ openvpn_user }}/ca.crt"
-        remote_src: yes
-
-    - name: Copy client certificate to home directory for client
-      copy:
-        src: /etc/openvpn/easy-rsa/pki/issued/{{ client_common_name }}.crt
-        dest: "/home/{{ openvpn_user }}/{{ client_common_name }}.crt"
-        remote_src: yes
-
-    - name: Copy client key to home directory for client
-      copy:
-        src: /etc/openvpn/easy-rsa/pki/private/{{ client_common_name }}.key
-        dest: "/home/{{ openvpn_user }}/{{ client_common_name }}.key"
-        remote_src: yes
+    - name: Ensure client configs directory exists on server
+      file:
+        path: /etc/openvpn/clients
+        state: directory
+        mode: '0755'
 
     - name: Read CA certificate content
       slurp:
         src: /etc/openvpn/easy-rsa/pki/ca.crt
       register: ca_cert
 
-    - name: Read client certificate content
-      slurp:
-        src: /etc/openvpn/easy-rsa/pki/issued/{{ client_common_name }}.crt
-      register: client_cert
-
-    - name: Read client key content
-      slurp:
-        src: /etc/openvpn/easy-rsa/pki/private/{{ client_common_name }}.key
-      register: client_key
-
-    - name: Create client configuration file
-      template:
-        src: client.ovpn.j2
-        dest: "/home/{{ openvpn_user }}/client.ovpn"
-      vars:
-        vpn_server_ip: "{{ ansible_host }}"  # Use the server IP from Ansible inventory
-        ca_cert_content: "{{ ca_cert.content | b64decode }}"
-        client_cert_content: "{{ client_cert.content | b64decode }}"
-        client_key_content: "{{ client_key.content | b64decode }}"
+    - name: Build and store client configuration per user
+      include_tasks: tasks/build_client.yml
+      loop: "{{ openvpn_users }}"
+      loop_control:
+        loop_var: client_name
 
     # ===== CONFIGURACIÓN DE ENRUTAMIENTO Y NAT =====
     - name: Enable IP forwarding for IPv4
@@ -207,13 +178,14 @@
         enabled: yes
 
     # ===== COPIAR ARCHIVO DE CONFIGURACIÓN DEL CLIENTE A LOCAL =====
-    - name: Fetch client configuration file to local machine
+    - name: Fetch client configuration files to local machine
       fetch:
-        src: "/home/{{ openvpn_user }}/client.ovpn"
-        dest: "./german/"
+        src: "/etc/openvpn/clients/{{ item }}.ovpn"
+        dest: "./clients/"
         flat: yes
         fail_on_missing: yes
+      loop: "{{ openvpn_users }}"
 
     - name: Display completion message
       debug:
-        msg: "OpenVPN server setup complete with routing configuration. Client config file copied to ./german/client.ovpn"
+        msg: "OpenVPN server setup complete. Client configs saved under ./clients/ for users: {{ openvpn_users | join(', ') }}"
