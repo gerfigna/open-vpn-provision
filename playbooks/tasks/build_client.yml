@@ -11,11 +11,10 @@
 
 - name: Create client configuration file
   template:
-    src: client.ovpn.j2
+    src: templates/client.ovpn.j2
     dest: "/etc/openvpn/clients/{{ client_name }}.ovpn"
   vars:
     vpn_server_ip: "{{ ansible_host }}"
     ca_cert_content: "{{ ca_cert.content | b64decode }}"
     client_cert_content: "{{ client_cert.content | b64decode }}"
     client_key_content: "{{ client_key.content | b64decode }}"
-

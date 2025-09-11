@@ -96,7 +96,7 @@
 
     - name: Create OpenVPN server configuration file
       template:
-        src: server.conf.j2
+        src: templates/server.conf.j2
         dest: /etc/openvpn/server.conf
 
     - name: Ensure client configs directory exists on server
