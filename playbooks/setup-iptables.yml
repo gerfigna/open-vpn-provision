@@ -1,0 +1,73 @@
+---
+- name: Setup OpenVPN Server on Ubuntu 24.04 with complete routing configuration
+  hosts: my_vps
+  become: yes
+  vars:
+    server_common_name: "server"
+    vpn_server_ip: "{{ ansible_host }}"  # Use the IP from the inventory
+
+  tasks:
+    # ===== CONFIGURACIÓN DE ENRUTAMIENTO Y NAT =====
+    - name: Enable IP forwarding for IPv4
+      sysctl:
+        name: net.ipv4.ip_forward
+        value: 1
+        state: present
+        reload: yes
+
+    - name: Enable IP forwarding for IPv6
+      sysctl:
+        name: net.ipv6.conf.all.forwarding
+        value: 1
+        state: present
+        reload: yes
+
+    - name: Configure NAT rules for OpenVPN
+      iptables:
+        table: nat
+        chain: POSTROUTING
+        source: 10.8.0.0/24
+        out_interface: "{{ ansible_default_ipv4.interface }}"
+        jump: MASQUERADE
+        comment: "OpenVPN NAT"
+
+    - name: Allow forwarding from OpenVPN to internet
+      iptables:
+        table: filter
+        chain: FORWARD
+        source: 10.8.0.0/24
+        out_interface: "{{ ansible_default_ipv4.interface }}"
+        jump: ACCEPT
+        comment: "Allow OpenVPN clients to internet"
+
+    - name: Allow forwarding from internet to OpenVPN
+      iptables:
+        table: filter
+        chain: FORWARD
+        destination: 10.8.0.0/24
+        in_interface: "{{ ansible_default_ipv4.interface }}"
+        jump: ACCEPT
+        comment: "Allow internet to OpenVPN clients"
+
+    - name: Save iptables rules
+      shell: iptables-save > /etc/iptables/rules.v4
+      args:
+        creates: /etc/iptables/rules.v4
+
+    # ===== CONFIGURACIÓN DE FIREWALL =====
+    - name: Configure UFW Firewall
+      ufw:
+        rule: allow
+        port: '1194'
+        proto: 'udp'
+
+    # ===== INICIAR Y HABILITAR SERVICIOS =====
+    - name: Start and enable OpenVPN service
+      systemd:
+        name: openvpn@server
+        state: started
+        enabled: yes
+
+    - name: Display completion message
+      debug:
+        msg: "Networking server setup complete."
